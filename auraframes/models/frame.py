@@ -12,7 +12,8 @@ class Feature(Enum):
     SKIP_VIDEO_PRELOAD = 'skip_video_preload'
     UDP_COMMANDS = 'udp_commands'
     MQTT_ENABLED = 'mqtt_enabled'
-
+    ATTACHMENT_CAPTIONS = 'attachment_captions_on_frame_1_28_2025'
+    TEXT_TO_FRAME = 'text_to_frame_four_hour_reminders'
 
 class Frame(BaseModel):
     id: str
@@ -80,7 +81,7 @@ class Frame(BaseModel):
     last_impression: Optional[dict]
     last_impression_at: str
     child_albums: list
-    smart_adds: list
+    smart_adds: Optional[list]
     recent_assets: list
 
     def is_portrait(self):
