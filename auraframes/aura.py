@@ -1,5 +1,7 @@
+import json
 import sys
 import time
+from pathlib import Path
 
 from PIL import Image
 from loguru import logger
@@ -17,6 +19,9 @@ from auraframes.exif import ExifWriter
 from auraframes.export import get_image_from_asset
 from auraframes.models.asset import Asset, AssetPartialId
 from auraframes.utils.io import build_path, write_model
+
+
+SESSION_FILE = Path.home() / '.auraframes.json'
 
 
 class Aura:
@@ -41,12 +46,45 @@ class Aura:
         """
         user = self.account_api.login(email, password)
 
-        self._client.add_default_headers({
-            'x-token-auth': user.auth_token,
-            'x-user-id': user.id
-        })
+        self._set_auth(user.auth_token, user.id)
+        self._save_session(user.auth_token, user.id)
 
         return self
+
+    def load_session(self) -> bool:
+        """
+        Attempts to load a saved session from ~/.auraframes.json.
+
+        :return: True if a saved session was loaded, False otherwise
+        """
+        if not SESSION_FILE.exists():
+            return False
+
+        try:
+            data = json.loads(SESSION_FILE.read_text())
+            auth_token = data['auth_token']
+            user_id = data['user_id']
+        except (json.JSONDecodeError, KeyError):
+            logger.warning('Invalid session file, ignoring')
+            return False
+
+        self._set_auth(auth_token, user_id)
+        logger.info('Loaded saved session')
+        return True
+
+    def _set_auth(self, auth_token: str, user_id: str):
+        self._client.add_default_headers({
+            'x-token-auth': auth_token,
+            'x-user-id': user_id
+        })
+
+    def _save_session(self, auth_token: str, user_id: str):
+        SESSION_FILE.write_text(json.dumps({
+            'auth_token': auth_token,
+            'user_id': user_id
+        }))
+        SESSION_FILE.chmod(0o600)
+        logger.info(f'Session saved to {SESSION_FILE}')
 
     def main(self):
         pass
