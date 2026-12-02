@@ -21,6 +21,8 @@ class AssetApi(BaseApi):
                 asset.dict(
                     include={
                         'data_uti': True,
+                        'duration': True,
+                        'duration_unclipped': True,
                         'favorite': True,
                         'file_name': True,
                         'height': True,
@@ -32,6 +34,8 @@ class AssetApi(BaseApi):
                         'selected': True,
                         'taken_at': True,
                         'upload_priority': True,
+                        'video_clip_start': True,
+                        'video_file_name': True,
                         'width': True
                     })
             ]
