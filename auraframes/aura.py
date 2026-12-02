@@ -1,5 +1,4 @@
 import sys
-import os
 import time
 
 from PIL import Image
@@ -33,11 +32,11 @@ class Aura:
         self.asset_api = AssetApi(self._client)
         self.exif_writer = ExifWriter()
 
-    def login(self, email: str = os.getenv('AURA_EMAIL'), password: str = os.getenv('AURA_PASSWORD')):
+    def login(self, email: str, password: str):
         """
 
-        :param email: The email of the account to authenticate with, defaults to ENVIRON['AURA_EMAIL']
-        :param password: The password of the account to authenticate with, defaults to ENVIRON['AURA_PASSWORD']
+        :param email: The email of the account to authenticate with
+        :param password: The password of the account to authenticate with
         :return: Authenticated Aura object
         """
         user = self.account_api.login(email, password)
