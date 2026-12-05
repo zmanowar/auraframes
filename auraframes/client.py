@@ -1,3 +1,5 @@
+import json
+import logging
 from collections import deque
 from typing import Optional, Deque
 
@@ -5,9 +7,11 @@ import httpx
 from httpx import Response, Timeout
 from loguru import logger
 
+http_logger = logging.getLogger("httpx")
+
 AURA_API_BASE_URL = 'https://api.pushd.com'
 AURA_API_VERSION = 'v5'
-USER_AGENT = 'Aura/4.7.790 (Android 30; Client)'
+USER_AGENT = 'auraframes-cli/1.0'
 
 
 # Use something similar to:
@@ -36,7 +40,7 @@ class Client:
         response = self.http2_client.get(url=url, params=query_params, headers=headers)
 
         self.history.append(response)
-        logger.debug(f'Response ({response.status_code}), body: {response.json()}')
+        self._log_response(response)
 
         self._set_cookies(response)
 
@@ -47,7 +51,7 @@ class Client:
         response = self.http2_client.post(url=url, json=data, headers=headers, params=query_params)
 
         self.history.append(response)
-        logger.debug(f'Response ({response.status_code}), body: {response.json()}')
+        self._log_response(response)
 
         self._set_cookies(response)
 
@@ -58,7 +62,7 @@ class Client:
         response = self.http2_client.delete(url=url, headers=headers, params=query_params)
 
         self.history.append(response)
-        logger.debug(f'Response ({response.status_code}), body: {response.json()}')
+        self._log_response(response)
 
         self._set_cookies(response)
 
@@ -69,11 +73,18 @@ class Client:
         response = self.http2_client.put(url=url, json=data, headers=headers, params=query_params)
 
         self.history.append(response)
-        logger.debug(f'Response ({response.status_code}), body: {response.json()}')
+        self._log_response(response)
 
         self._set_cookies(response)
 
         return response.json()
+
+    def _log_response(self, response: httpx.Response) -> None:
+        content_type = response.headers.get("content-type", "")
+        if "json" in content_type:
+            logger.info(f'Response ({response.status_code}):\n{json.dumps(response.json(), indent=2)}')
+        else:
+            logger.info(f'Response ({response.status_code})')
 
     def add_default_headers(self, headers: dict) -> None:
         self.http2_client.headers.update(headers)

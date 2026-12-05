@@ -18,7 +18,8 @@ class SQSClient(AWSClient):
         self.sqs_client = boto3.client('sqs', aws_access_key_id=self.credentials['AccessKeyId'],
                                        aws_secret_access_key=self.credentials['SecretKey'],
                                        aws_session_token=self.credentials['SessionToken'],
-                                       region_name=self.region_name)
+                                       region_name=self.region_name,
+                                       config=self.config)
 
     def get_queue_url(self, frame_id: str):
         return self.sqs_client.get_queue_url(QueueName=f'frame-{frame_id}-client').get('QueueUrl')

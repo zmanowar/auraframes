@@ -1,6 +1,9 @@
+import json
 import sys
-import os
 import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 
 from PIL import Image
 from loguru import logger
@@ -17,7 +20,12 @@ from auraframes.client import Client
 from auraframes.exif import ExifWriter
 from auraframes.export import get_image_from_asset
 from auraframes.models.asset import Asset, AssetPartialId
+from auraframes.models.video import VideoAsset, UploadState
 from auraframes.utils.io import build_path, write_model
+from auraframes.utils.video import get_video_duration
+
+
+SESSION_FILE = Path.home() / '.auraframes.json'
 
 
 class Aura:
@@ -33,21 +41,54 @@ class Aura:
         self.asset_api = AssetApi(self._client)
         self.exif_writer = ExifWriter()
 
-    def login(self, email: str = os.getenv('AURA_EMAIL'), password: str = os.getenv('AURA_PASSWORD')):
+    def login(self, email: str, password: str):
         """
 
-        :param email: The email of the account to authenticate with, defaults to ENVIRON['AURA_EMAIL']
-        :param password: The password of the account to authenticate with, defaults to ENVIRON['AURA_PASSWORD']
+        :param email: The email of the account to authenticate with
+        :param password: The password of the account to authenticate with
         :return: Authenticated Aura object
         """
         user = self.account_api.login(email, password)
 
-        self._client.add_default_headers({
-            'x-token-auth': user.auth_token,
-            'x-user-id': user.id
-        })
+        self._set_auth(user.auth_token, user.id)
+        self._save_session(user.auth_token, user.id)
 
         return self
+
+    def load_session(self) -> bool:
+        """
+        Attempts to load a saved session from ~/.auraframes.json.
+
+        :return: True if a saved session was loaded, False otherwise
+        """
+        if not SESSION_FILE.exists():
+            return False
+
+        try:
+            data = json.loads(SESSION_FILE.read_text())
+            auth_token = data['auth_token']
+            user_id = data['user_id']
+        except (json.JSONDecodeError, KeyError):
+            logger.warning('Invalid session file, ignoring')
+            return False
+
+        self._set_auth(auth_token, user_id)
+        logger.info('Loaded saved session')
+        return True
+
+    def _set_auth(self, auth_token: str, user_id: str):
+        self._client.add_default_headers({
+            'X-Token-Auth': auth_token,
+            'X-User-Id': user_id
+        })
+
+    def _save_session(self, auth_token: str, user_id: str):
+        SESSION_FILE.write_text(json.dumps({
+            'auth_token': auth_token,
+            'user_id': user_id
+        }))
+        SESSION_FILE.chmod(0o600)
+        logger.info(f'Session saved to {SESSION_FILE}')
 
     def main(self):
         pass
@@ -98,29 +139,89 @@ class Aura:
         #       Could rebuild the file path or store it in assets.json
         pass
 
-    def upload_image(self, frame_id: str, image_path: str, asset: Asset):
+    def upload_image(self, frame_id: str, image_path: str):
         try:
             image = Image.open(image_path)
         except Exception as e:
             logger.error(e)
             return
-        local_identifier = asset.local_identifier
+
+        local_identifier = str(uuid.uuid4())
+
+        # Associate asset to the frame
         self.frame_api.select_asset(frame_id, AssetPartialId(local_identifier=local_identifier))
-        queue_url = self.get_sqs()
-        self.sqsClient.receive_message(queue_url, wait_time_seconds=5)
-        self.frame_api.select_asset(frame_id, AssetPartialId(local_identifier=local_identifier))
-        client = S3Client()
-        filename, md5 = client.upload_file(
+
+        # Upload image to S3
+        s3_client = S3Client()
+        file_name, md5 = s3_client.upload_file(
             open(image_path, 'rb').read(), '.jpg')
 
-        asset.file_name = filename
-        asset.md5_hash = md5
-        asset.height = image.height
-        asset.width = image.width
+        taken_at = datetime.now(timezone.utc).isoformat()
+
+        asset = Asset(
+            local_identifier=local_identifier,
+            file_name=file_name,
+            md5_hash=md5,
+            width=image.width,
+            height=image.height,
+            taken_at=taken_at,
+            data_uti="public.jpeg",
+        )
 
         self.asset_api.batch_update(asset)
-        message = self.sqsClient.receive_message(queue_url, wait_time_seconds=5)
-        print(message)
+        logger.info(f"Image asset synced: {file_name}")
+
+        return asset
+
+    def upload_video(self, frame_id: str, poster_image_path: str, video_file_path: str):
+        local_identifier = video_file_path
+
+        video_asset = VideoAsset(
+            local_identifier=local_identifier,
+            poster_image_path=poster_image_path,
+            video_file_path=video_file_path,
+        )
+
+        # Associate asset to the frame
+        self.frame_api.select_asset(frame_id, AssetPartialId(local_identifier=local_identifier))
+
+        # Upload poster + video to S3
+        s3_client = S3Client(timeout_seconds=300)
+        video_asset = s3_client.upload_video_asset(video_asset)
+
+        if video_asset.uploaded_state != UploadState.UPLOADED_S3:
+            logger.error(f"Video upload failed after {video_asset.failure_count} attempt(s)")
+            return video_asset
+
+        # Sync metadata via batch_update
+        from PIL import Image
+        poster = Image.open(poster_image_path)
+
+        duration = get_video_duration(video_file_path)
+
+        asset = Asset.construct(
+            local_identifier=local_identifier,
+            file_name=video_asset.remote_image_key,
+            video_file_name=video_asset.remote_video_key,
+            md5_hash=video_asset.base64_md5_hash,
+            height=poster.height,
+            width=poster.width,
+            data_uti='public.movie',
+            duration=duration,
+            duration_unclipped=duration,
+            selected=True,
+            upload_priority=0,
+            orientation=1,
+            rotation_cw=0,
+            exif_orientation=1,
+            video_clip_start=0.0,
+        )
+        self.asset_api.batch_update(asset)
+
+        video_asset.uploaded_state = UploadState.SYNCED
+        logger.info(f"Video asset synced: {video_asset.remote_video_key}")
+
+        return video_asset
 
     def get_sqs(self):
         self.sqsClient = SQSClient()
